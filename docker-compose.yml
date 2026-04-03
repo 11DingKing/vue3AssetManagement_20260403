@@ -1,0 +1,11 @@
+version: '3.8'
+
+services:
+  frontend-admin:
+    build:
+      context: ./frontend-admin
+      dockerfile: Dockerfile
+    container_name: device-asset-admin
+    ports:
+      - "8081:80"
+    restart: unless-stopped
