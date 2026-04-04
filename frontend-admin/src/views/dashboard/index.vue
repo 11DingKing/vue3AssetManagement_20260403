@@ -27,7 +27,7 @@
       </el-col>
       <el-col :xs="24" :lg="12">
         <div class="card-wrapper chart-card">
-          <div class="card-title"><span>各分类设备数量</span></div>
+          <div class="card-title"><span>各部门设备分布</span></div>
           <div ref="barChartRef" class="chart-container"></div>
         </div>
       </el-col>
@@ -99,8 +99,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as echarts from 'echarts'
 import { useDeviceStore } from '@/stores/device'
 import { useCategoryStore } from '@/stores/category'
+import { useDepartmentStore } from '@/stores/department'
 import { useThemeStore } from '@/stores/theme'
-import type { Category, Device } from '@/types'
+import type { Category, Department, Device } from '@/types'
 
 interface StatCardItem {
   title: string
@@ -118,6 +119,7 @@ interface CategoryStatItem {
 
 const deviceStore = useDeviceStore()
 const categoryStore = useCategoryStore()
+const departmentStore = useDepartmentStore()
 const themeStore = useThemeStore()
 
 const statusMap: Record<number, { label: string; type: 'success' | 'warning' | 'danger' }> = {
@@ -162,6 +164,32 @@ const categoryStats = computed<CategoryStatItem[]>(() => {
   })
 })
 
+const statusChartData = computed(() => {
+  const devices = deviceStore.list
+  return [
+    { value: devices.filter(device => device.status === 1).length, name: '在用' },
+    { value: devices.filter(device => device.status === 2).length, name: '维修中' },
+    { value: devices.filter(device => device.status === 3).length, name: '已报废' }
+  ]
+})
+
+const departmentChartData = computed(() => {
+  const departments = departmentStore.list
+  const devices = deviceStore.list
+  const names: string[] = []
+  const counts: number[] = []
+  
+  departments.forEach(dept => {
+    const count = devices.filter(device => device.departmentId === dept.id).length
+    if (count > 0 || dept.status === 1) {
+      names.push(dept.name)
+      counts.push(count)
+    }
+  })
+  
+  return { names, counts }
+})
+
 const tableLoading = ref<boolean>(true)
 const pieChartRef = ref<HTMLElement | null>(null)
 const barChartRef = ref<HTMLElement | null>(null)
@@ -171,11 +199,6 @@ let barChart: echarts.ECharts | null = null
 const chartTextColor = computed<string>(() => (themeStore.isDark ? '#c7d2e2' : '#606266'))
 
 function initCharts(): void {
-  const devices: Device[] = deviceStore.list
-  const inUse = devices.filter(device => device.status === 1).length
-  const repairing = devices.filter(device => device.status === 2).length
-  const scrapped = devices.filter(device => device.status === 3).length
-
   if (pieChartRef.value) {
     pieChart = echarts.init(pieChartRef.value)
     pieChart.setOption({
@@ -187,20 +210,14 @@ function initCharts(): void {
         radius: ['40%', '65%'],
         center: ['50%', '45%'],
         label: { show: true, formatter: '{b}\n{c} 台' },
-        data: [
-          { value: inUse, name: '在用' },
-          { value: repairing, name: '维修中' },
-          { value: scrapped, name: '已报废' }
-        ],
+        data: statusChartData.value,
         emphasis: { itemStyle: { shadowBlur: 10, shadowOffsetX: 0, shadowColor: 'rgba(0,0,0,0.2)' } }
       }]
     })
   }
 
   if (barChartRef.value) {
-    const categories: Category[] = categoryStore.list
-    const names = categories.map(category => category.name)
-    const counts = categories.map(category => devices.filter(device => device.categoryId === category.id).length)
+    const { names, counts } = departmentChartData.value
 
     barChart = echarts.init(barChartRef.value)
     barChart.setOption({
@@ -224,6 +241,24 @@ function initCharts(): void {
   }
 }
 
+function updateCharts(): void {
+  if (pieChart) {
+    pieChart.setOption({
+      series: [{
+        data: statusChartData.value
+      }]
+    })
+  }
+
+  if (barChart) {
+    const { names, counts } = departmentChartData.value
+    barChart.setOption({
+      xAxis: { data: names },
+      series: [{ data: counts }]
+    })
+  }
+}
+
 function handleResize(): void {
   pieChart?.resize()
   barChart?.resize()
@@ -238,8 +273,12 @@ watch(() => themeStore.isDark, async () => {
   initCharts()
 })
 
+watch([() => deviceStore.list, () => departmentStore.list], () => {
+  updateCharts()
+}, { deep: true })
+
 onMounted(async () => {
-  await Promise.all([deviceStore.fetchList(), categoryStore.fetchList()])
+  await Promise.all([deviceStore.fetchList(), categoryStore.fetchList(), departmentStore.fetchList()])
   tableLoading.value = false
   await nextTick()
   initCharts()
